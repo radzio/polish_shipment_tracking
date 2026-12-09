@@ -295,10 +295,15 @@ _STATUS_MAP = {
         # collect at the point"; that is TT_AWI (awizo) below.
         "TT_LK": "handed_out_for_delivery",
         "TT_AWI": "waiting_for_pickup",
+        # TT_OWL goes with internalStatus DRPDSP / menuTimelineLabel
+        # "DeliveredToPoint" / step "Paczka czeka na odbiór": the parcel is
+        # ready for collection at a DHL POP point, not a problem. It was
+        # miscategorised as an exception, which made get_raw_status()'s
+        # "problem code wins" rule override the correct DeliveredToPoint label.
+        "TT_OWL": "waiting_for_pickup",
         "TT_OP": "delivered",
         "TT_DELAY_KUR": "exception",
         "TT_DELAY_MAG": "exception",
-        "TT_OWL": "exception",
         "TT_DOR": "delivered",
         "TT_CS": "in_transport",
         "TT_ZWN": "returned",
