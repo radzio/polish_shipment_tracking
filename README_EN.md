@@ -104,11 +104,19 @@ The integration creates one `sensor` per active (not delivered) shipment.
   - event timestamps
   - pickup point details
 
+The integration also exposes a ready-for-pickup count on each courier account
+device and one overall count across all configured accounts and couriers
+(`sensor.polish_shipment_tracking_ready_for_pickup_shipments`, next to
+`sensor.polish_shipment_tracking_active_shipments`). These counts use the
+normalized `waiting_for_pickup` status and decrease when a parcel leaves the
+active list. The overall count includes every configured account; use the
+account device sensors when accounts should stay separate.
+
 ## ORLEN Paczka
 
 Signs in like the ORLEN Paczka app: enter your phone number, get an SMS code and type it in (the same as InPost/DPD). The phone number is the account id.
 
-Only **incoming** (received) parcels are shown, not ones you send. Each parcel has its status, pickup point (locker/point), collection code (PIN) and sender.
+Only **incoming** (received) parcels are shown, not ones you send. Each parcel has its status, history, pickup point (locker/point) and sender. The collection code (PIN) appears only once the parcel is in the locker or point; ORLEN sends it earlier, but it does not open anything before then.
 
 Adding an account registers Home Assistant as another device – the phone app keeps working (ORLEN allows several devices).
 
@@ -141,6 +149,19 @@ The integration fires events on the `hass.bus`:
 
 - `polish_shipment_tracking_new_shipment` - new shipment detected
 - `polish_shipment_tracking_shipment_status_changed` - shipment status changed
+- `polish_shipment_tracking_shipment_removed` - a tracked shipment disappeared
+  from the carrier feed or was archived without a known terminal status
+
+Terminal status changes (`delivered`, `returned`, `cancelled`) are emitted before
+the shipment sensor is removed. When the carrier omits the shipment entirely,
+the integration waits for two consecutive successful polls before emitting
+`polish_shipment_tracking_shipment_removed`, rather than guessing a final
+status from one incomplete response. The parcel sensor remains available
+during the first miss. The event includes the old status and a `reason` of
+`missing_from_feed` or `archived` (for an explicit Pocztex/ORLEN archive marker).
+A parcel hidden because another of your accounts shows it (shared InPost
+parcels, DHL parcels visible in two accounts, Allegro orders tracked by their
+carrier) leaves without an event.
 
 Example payload:
 
@@ -182,6 +203,24 @@ See the implementation in the integration code (sensor.py).
 
 
 The integration bundles a Lovelace card (JavaScript module) and will automatically add it to Lovelace Resources.
+
+The Filters section of the card editor narrows a card down, for example to have
+one card per household member:
+
+- Show only these accounts: selected accounts (integration entries),
+- Show only parcels for phone numbers / e-mails: a parcel matches when the
+  number or e-mail belongs to the account or to the parcel recipient. The
+  number format does not matter.
+
+Both filters apply together. Not every carrier reports recipient data (DPD does
+not, for example), so such parcels match on the account data only.
+
+```yaml
+type: custom:shipment-tracking-card
+contacts:
+  - "+48 600 100 200"
+  - jan@example.com
+```
 
 ## Debugging
 

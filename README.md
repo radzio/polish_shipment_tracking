@@ -104,6 +104,14 @@ Integracja tworzy encję `sensor` dla każdej aktywnej (niedostarczonej) przesy�
   - daty zdarzeń
   - informacje o punkcie odbioru
 
+Dodatkowo integracja udostępnia licznik przesyłek gotowych do odbioru dla
+każdego konta kuriera oraz licznik zbiorczy dla wszystkich skonfigurowanych
+kont i kurierów (`sensor.polish_shipment_tracking_ready_for_pickup_shipments`,
+obok `sensor.polish_shipment_tracking_active_shipments`). Liczniki uwzględniają
+znormalizowany status `waiting_for_pickup` i maleją, gdy przesyłka znika z listy
+aktywnych. Licznik zbiorczy obejmuje wszystkie konta; do rozdzielenia kont służą
+liczniki na urządzeniach poszczególnych kont.
+
 
 
 
@@ -111,7 +119,7 @@ Integracja tworzy encję `sensor` dla każdej aktywnej (niedostarczonej) przesy�
 
 Logowanie jak w aplikacji ORLEN Paczka: podajesz numer telefonu, dostajesz kod SMS i go wpisujesz (tak samo jak InPost/DPD). Numer telefonu jest identyfikatorem konta.
 
-Pokazywane są tylko przesyłki **przychodzące** (odbierane), a nie nadawane przez Ciebie. Dla każdej przesyłki widać status, punkt odbioru (automat/punkt), kod odbioru (PIN) oraz nadawcę.
+Pokazywane są tylko przesyłki **przychodzące** (odbierane), a nie nadawane przez Ciebie. Dla każdej przesyłki widać status, historię, punkt odbioru (automat/punkt) oraz nadawcę. Kod odbioru (PIN) pojawia się dopiero, gdy paczka jest już w automacie lub punkcie; ORLEN wysyła go wcześniej, ale przedtem nic nie otwiera.
 
 Dodanie konta rejestruje Home Assistant jako kolejne urządzenie – aplikacja na telefonie działa dalej (ORLEN pozwala na wiele urządzeń).
 
@@ -144,6 +152,19 @@ Integracja publikuje zdarzenia na magistrali `hass.bus`:
 
 - `polish_shipment_tracking_new_shipment` - nowa przesyłka
 - `polish_shipment_tracking_shipment_status_changed` - przesyłka zmieniła stan
+- `polish_shipment_tracking_shipment_removed` - śledzona przesyłka zniknęła z
+  listy kuriera albo została zarchiwizowana bez znanego statusu końcowego
+
+Zmiany na status końcowy (`delivered`, `returned`, `cancelled`) są zgłaszane
+przed usunięciem czujnika przesyłki. Jeśli kurier całkowicie pomija przesyłkę,
+integracja czeka na dwa kolejne udane odpytywania przed emisją zdarzenia
+`polish_shipment_tracking_shipment_removed`, zamiast wnioskować o stanie
+końcowym z jednej niepełnej odpowiedzi. Czujnik przesyłki pozostaje dostępny
+po pierwszym braku. Zdarzenie zawiera poprzedni status i pole `reason`
+o wartości `missing_from_feed` lub `archived` (dla znacznika archiwizacji Pocztex/ORLEN).
+Przesyłka ukryta dlatego, że pokazuje ją inne Twoje konto (udostępniona paczka
+InPost, paczka DHL widoczna na dwóch kontach, zamówienie Allegro śledzone u
+przewoźnika), znika bez zdarzenia.
 
 Przykładowy payload:
 
@@ -185,6 +206,24 @@ Dokładne mapowania są w kodzie integracji (sensor.py).
 
 
 Integracja zawiera kartę Lovelace (JavaScript module) i automatycznie dodaje ją jako zasób w dashboardach.
+
+W sekcji Filtry edytora karty można ograniczyć kartę, np. żeby mieć osobną
+kartę dla każdego domownika:
+
+- Pokazuj tylko te konta: wybrane konta (wpisy integracji),
+- Pokazuj tylko paczki dla numerów telefonu / e-maili: paczka pasuje, gdy
+  numer lub e-mail należy do konta albo do odbiorcy paczki. Format numeru nie
+  ma znaczenia.
+
+Oba filtry działają razem. Nie każdy przewoźnik podaje dane odbiorcy (np. DPD
+ich nie podaje), więc takie paczki pasują tylko po danych konta.
+
+```yaml
+type: custom:shipment-tracking-card
+contacts:
+  - "+48 600 100 200"
+  - jan@example.com
+```
 
 ## Debugowanie
 
