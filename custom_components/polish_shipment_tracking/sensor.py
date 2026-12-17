@@ -22,6 +22,7 @@ from .helpers import (
     get_orlen_pickup_code,
     get_parcel_id,
     get_raw_status,
+    get_recipient_contacts,
     get_shipment_entity_id,
     is_delivered,
     normalize_status,
@@ -335,8 +336,15 @@ class ShipmentSensor(CoordinatorEntity[ShipmentCoordinator], SensorEntity):
             "tracking_number": self._tracking_number,
             "integration_domain": DOMAIN,
             "account_contact": self._get_account_contact(),
+            # Used by the card to show parcels of selected accounts/people only.
+            "config_entry_id": self.coordinator.entry.entry_id,
         }
-        
+        recipient_phones, recipient_emails = get_recipient_contacts(self.parcel_data)
+        if recipient_phones:
+            attrs["recipient_phones"] = recipient_phones
+        if recipient_emails:
+            attrs["recipient_emails"] = recipient_emails
+
         raw_status = get_raw_status(self.parcel_data, self._courier)
         attrs["status_raw"] = raw_status
         attrs["status_key"] = normalize_status(raw_status, self._courier)

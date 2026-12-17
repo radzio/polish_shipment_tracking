@@ -813,3 +813,70 @@ def get_delivery_type(parcel: dict, courier: str) -> str:
 
     return result or DELIVERY_UNKNOWN
 
+
+# Keys under which carriers put recipient data (name, phone, e-mail, address).
+_RECIPIENT_KEYS = (
+    "receiver",
+    "recipient",
+    "courierdeliveryshipmentinfo",
+    "deliveryaddress",
+    "delivery_address",
+    "consignee",
+    "pickuppoint",
+    "lockerinfo",
+    "dhlpointinfo",
+    "parcelshop",
+    "point",
+)
+
+
+def _digits(text: str) -> str:
+    return "".join(ch for ch in str(text) if ch.isdigit())
+
+
+def _collect_strings(value, out: list[str]) -> None:
+    if isinstance(value, dict):
+        for item in value.values():
+            _collect_strings(item, out)
+    elif isinstance(value, list):
+        for item in value:
+            _collect_strings(item, out)
+    elif isinstance(value, (str, int)) and not isinstance(value, bool):
+        out.append(str(value))
+
+
+def get_recipient_texts(parcel: dict) -> list[str]:
+    """Collect recipient name, phone and address strings from any carrier payload."""
+    texts: list[str] = []
+
+    def _walk(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                folded = str(key).lower()
+                if any(marker in folded for marker in _RECIPIENT_KEYS):
+                    _collect_strings(item, texts)
+                elif isinstance(item, (dict, list)):
+                    _walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                _walk(item)
+
+    _walk(parcel)
+    return texts
+
+
+def get_recipient_contacts(parcel: dict) -> tuple[list[str], list[str]]:
+    """Recipient phone numbers (last 9 digits) and e-mails, for the card filter (stirante#5)."""
+    phones: list[str] = []
+    emails: list[str] = []
+    for text in get_recipient_texts(parcel):
+        if "@" in text and "." in text.split("@")[-1]:
+            email = text.strip().lower()
+            if email not in emails:
+                emails.append(email)
+            continue
+        digits = _digits(text)
+        # Phone numbers only: tracking and point ids are longer or shorter.
+        if 9 <= len(digits) <= 12 and digits[-9:] not in phones:
+            phones.append(digits[-9:])
+    return phones, emails
