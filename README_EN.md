@@ -106,8 +106,7 @@ The integration creates one `sensor` per active (not delivered) shipment.
 
 The integration also exposes a ready-for-pickup count on each courier account
 device and one overall count across all configured accounts and couriers
-(`sensor.polish_shipment_tracking_ready_for_pickup_shipments`, next to
-`sensor.polish_shipment_tracking_active_shipments`). These counts use the
+(usually `sensor.shipments_ready_for_pickup`, next to `sensor.active_shipments`). These counts use the
 normalized `waiting_for_pickup` status and decrease when a parcel leaves the
 active list. The overall count includes every configured account; use the
 account device sensors when accounts should stay separate.

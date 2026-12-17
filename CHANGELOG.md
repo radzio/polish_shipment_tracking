@@ -4,6 +4,25 @@ Changes in this fork of [stirante/polish_shipment_tracking](https://github.com/s
 
 The same notes are published with each [GitHub release](https://github.com/radzio/polish_shipment_tracking/releases), which is where HACS reads them from.
 
+## 1.12.0 – 2026-12-17
+
+Brings over improvements from the original integration ([stirante/polish_shipment_tracking](https://github.com/stirante/polish_shipment_tracking) 1.8–1.12), adapted to this fork.
+
+**New**
+- **Ready-for-pickup counters.** Each account gets a *Ready for pickup* sensor, and a *Shipments ready for pickup* sensor (usually `sensor.shipments_ready_for_pickup`) counts parcels waiting for pickup across all accounts – handy for automations and dashboards. The overall counters keep working when the account that provides them is reloaded or removed.
+- **Delivered and removed events.** When a parcel is delivered, returned or cancelled, `polish_shipment_tracking_shipment_status_changed` now fires for it (before, the parcel disappeared without an event). A parcel that vanishes from the carrier's list is kept for one more update and then fires `polish_shipment_tracking_shipment_removed` (reason `missing_from_feed`, or `archived` for Pocztex/ORLEN), so a briefly incomplete list no longer makes parcels flicker. Parcels hidden because another of your accounts shows them leave quietly.
+- **Card filters.** The card editor has a *Filters* section: show only chosen accounts, or only parcels for given phone numbers / e-mails – for example one card per household member.
+- **ORLEN Paczka:** parcel history in the card's timeline, the ORLEN logo, and the pickup PIN shown only once the parcel is in the locker or point (it does not open anything before then).
+
+**Fixes**
+- **GLS uses GLS's own endpoints for integrations.** GLS added dedicated endpoints for Home Assistant and will block the app's endpoints for other clients. When GLS drops the session (e.g. after you sign in to the myGLS app), the integration now registers a new one instead of failing until the account is re-added.
+- **DHL: adding a second account no longer signs it in as the first one.** If two DHL accounts show exactly the same parcels, remove the wrong one and add it again.
+- **ORLEN Paczka:** parcels whose recipient number is written with +48 are no longer skipped as outgoing.
+- **Pocztex:** a wrong e-mail or password now shows a clear message instead of a generic error.
+- **DPD:** the sender shows as *Company (Name)* when both are given.
+- **InPost:** accounts with many parcels get all of them (the list is fetched page by page).
+- **Account buttons are no longer removed and re-created on every update**, and the *Active shipments* count includes every account right after a restart.
+
 ## 1.11.6 – 2026-12-17
 
 - **GLS parcels track again.** GLS started refusing requests from older versions of its mobile app, and the integration identified itself as one of them, so every GLS account stopped loading (and adding or re-authenticating a GLS account failed with *403 Forbidden*). The integration now identifies as the current myGLS app version, and GLS accounts load again. Your saved sign-in was never the problem, so there is no need to log in again after updating.

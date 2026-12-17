@@ -106,8 +106,7 @@ Integracja tworzy encję `sensor` dla każdej aktywnej (niedostarczonej) przesy�
 
 Dodatkowo integracja udostępnia licznik przesyłek gotowych do odbioru dla
 każdego konta kuriera oraz licznik zbiorczy dla wszystkich skonfigurowanych
-kont i kurierów (`sensor.polish_shipment_tracking_ready_for_pickup_shipments`,
-obok `sensor.polish_shipment_tracking_active_shipments`). Liczniki uwzględniają
+kont i kurierów (zwykle `sensor.shipments_ready_for_pickup`, obok `sensor.active_shipments`). Liczniki uwzględniają
 znormalizowany status `waiting_for_pickup` i maleją, gdy przesyłka znika z listy
 aktywnych. Licznik zbiorczy obejmuje wszystkie konta; do rozdzielenia kont służą
 liczniki na urządzeniach poszczególnych kont.
