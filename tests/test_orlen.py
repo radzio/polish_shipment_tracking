@@ -114,5 +114,101 @@ class OrlenIncomingFilterTests(unittest.TestCase):
         self.assertEqual(self._parcels(["700100200", None]), [])
 
 
+get_orlen_pickup_code = HELPERS.get_orlen_pickup_code
+
+# Shape of the per-shipment response, made-up values (list leaves "events" null).
+_LIST_ITEM = {
+    "id": "100000001",
+    "barcode": "1000000000001",
+    "statusid": "intransit",
+    "statusname": "Paczka w drodze do punktu odbioru",
+    "events": None,
+    "receiver": {"phone": "600100200"},
+    "pincollection": {"pin": "123456"},
+}
+_DETAILS = {
+    **_LIST_ITEM,
+    "events": [
+        {"time": "2026-01-01T10:00:00", "typeid": "created", "typename": "Paczka w trakcie przygotowania", "comments": None},
+        {"time": "2026-01-03T10:00:00", "typeid": "intransit", "typename": "Paczka w drodze do punktu odbioru", "comments": ""},
+        {"time": "2026-01-02T10:00:00", "typeid": "sent", "typename": "Paczka nadana", "comments": ""},
+    ],
+}
+
+
+class OrlenHistoryTests(unittest.TestCase):
+    def _parcels(self, details=_DETAILS, list_item=_LIST_ITEM):
+        api = OrlenApi(None, phone="600100200", device_id="dev")
+        calls = []
+
+        async def fake_request(method, path, body=None):
+            calls.append(path)
+            if path.endswith("/shipments"):
+                return {"data": [list_item]}
+            if isinstance(details, Exception):
+                raise details
+            return {"data": [details]}
+
+        api._request = fake_request
+        return asyncio.run(api.get_parcels()), calls
+
+    def test_history_comes_from_shipment_details(self):
+        parcels, calls = self._parcels()
+        self.assertIn("customers/600100200/dev/shipments/100000001", calls)
+        self.assertEqual(
+            [event["status"] for event in parcels[0]["events"]],
+            ["intransit", "sent", "created"],
+        )
+        self.assertEqual(parcels[0]["events"][0]["label"], "Paczka w drodze do punktu odbioru")
+        self.assertIsNone(parcels[0]["events"][0]["comment"])
+
+    def test_failed_details_keep_the_parcel(self):
+        parcels, _ = self._parcels(details=Exception("boom"))
+        self.assertEqual(parcels[0]["barcode"], "1000000000001")
+        self.assertEqual(parcels[0]["events"], [])
+
+    def test_archived_parcel_skips_details(self):
+        _, calls = self._parcels(list_item={**_LIST_ITEM, "archiveshipment": True})
+        self.assertEqual(len(calls), 1)
+
+
+class OrlenPickupCodeTests(unittest.TestCase):
+    def test_no_code_while_in_transit(self):
+        parcel = {"statusid": "intransit", "pickup_code": "123456"}
+        self.assertIsNone(get_orlen_pickup_code(parcel))
+
+    def test_code_once_in_the_box(self):
+        parcel = {"statusid": "deposited", "pickup_code": "123456"}
+        self.assertEqual(get_orlen_pickup_code(parcel), "123456")
+
+
+
+
+class OrlenHistoryPredicateTests(unittest.TestCase):
+    """The coordinator asks for history only for parcels it will show."""
+
+    def test_finished_parcels_skip_details(self):
+        api = OrlenApi(None, phone="600100200", device_id="dev")
+        calls = []
+        collected = {**_LIST_ITEM, "id": "2", "barcode": "2", "statusid": "collected"}
+
+        async def fake_request(method, path, body=None):
+            calls.append(path)
+            if path.endswith("/shipments"):
+                return {"data": [_LIST_ITEM, collected]}
+            return {"data": [_DETAILS]}
+
+        api._request = fake_request
+        parcels = asyncio.run(
+            api.get_parcels(with_history=lambda p: p["statusid"] != "collected")
+        )
+        self.assertEqual(calls, [
+            "customers/600100200/dev/shipments",
+            "customers/600100200/dev/shipments/100000001",
+        ])
+        self.assertEqual(len(parcels[0]["events"]), 3)
+        self.assertEqual(parcels[1]["events"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

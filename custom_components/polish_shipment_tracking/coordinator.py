@@ -490,7 +490,10 @@ class ShipmentCoordinator(DataUpdateCoordinator):
             return data.get("shipments", []) if isinstance(data, dict) else []
 
         elif self.courier == "orlen":
-            return await self.api.get_parcels()
+            # History costs one request per parcel: only for parcels shown.
+            return await self.api.get_parcels(
+                with_history=lambda parcel: not is_delivered(parcel, "orlen")
+            )
 
         return []
 

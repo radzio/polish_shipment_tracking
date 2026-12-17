@@ -870,7 +870,8 @@ class ShipmentTrackingCard extends HTMLElement {
       'dhl': 'https://upload.wikimedia.org/wikipedia/commons/a/ac/DHL_Logo.svg',
       'dpd': 'https://upload.wikimedia.org/wikipedia/commons/a/ab/DPD_logo_%282015%29.svg',
       'pocztex': 'https://www.poczta-polska.pl/wp-content/uploads/2023/04/logo-Pocztex-podstawowy.svg',
-      'gls': 'https://upload.wikimedia.org/wikipedia/commons/a/a6/GLS_Logo_2021.svg'
+      'gls': 'https://upload.wikimedia.org/wikipedia/commons/a/a6/GLS_Logo_2021.svg',
+      'orlen': 'https://www.orlenpaczka.pl/wp-content/themes/orlenpaczka/img/logo.svg'
     };
 
     for (const [key, url] of Object.entries(LOGOS)) {
@@ -1184,6 +1185,17 @@ class ShipmentTrackingCard extends HTMLElement {
               <div class="timeline-item">
                 <div class="timeline-date">${dateStr}</div>
                 <div class="timeline-title">${title}</div>
+              </div>`;
+          });
+        } else if (courier === 'orlen' && Array.isArray(attrs.history) && attrs.history.length) {
+          // Already newest first; values come straight from ORLEN's API.
+          const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+          attrs.history.forEach(event => {
+            timelineHtml += `
+              <div class="timeline-item">
+                <div class="timeline-date">${esc(formatDateTime(event.time))}</div>
+                <div class="timeline-title">${esc(event.label || event.status || '')}</div>
+                ${event.comment ? `<div class="timeline-desc">${esc(event.comment)}</div>` : ''}
               </div>`;
           });
         } else if (courier === 'gls' && Array.isArray(raw.trackingShipmentPackages)) {
