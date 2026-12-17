@@ -158,8 +158,11 @@ class OrlenApi:
 
     async def get_parcel(self, barcode: str) -> dict | None:
         """Return one parcel by barcode (ORLEN has no single-parcel endpoint)."""
-        for parcel in await self.get_parcels():
-            if str(parcel.get("barcode")) == str(barcode):
+        wanted = str(barcode)
+        for parcel in await self.get_parcels(
+            with_history=lambda p: str(p.get("barcode")) == wanted
+        ):
+            if str(parcel.get("barcode")) == wanted:
                 return parcel
         return None
 

@@ -521,6 +521,13 @@ class ShipmentCoordinator(DataUpdateCoordinator):
         filtered = self._filter_active_parcels(
             self._dedup_allegro_against_couriers(list(self._allegro_raw_packages))
         )
+        # Keep parcels in their one-poll grace period (missing from the last
+        # Allegro fetch): only the next Allegro poll may decide they are gone.
+        shown = {str(get_parcel_id(p, self.courier)) for p in filtered if isinstance(p, dict)}
+        for parcel in self.data or []:
+            parcel_id = str(get_parcel_id(parcel, self.courier)) if isinstance(parcel, dict) else None
+            if parcel_id in self._missing_parcel_counts and parcel_id not in shown:
+                filtered.append(parcel)
         if filtered != (self.data or []):
             self.async_set_updated_data(filtered)
 
@@ -568,7 +575,8 @@ class ShipmentCoordinator(DataUpdateCoordinator):
                 continue
             if is_delivered(parcel, self.courier):
                 followed.unfollow(entry_id, number)
-                continue
+                # Still return it: the lifecycle check needs the final status
+                # to report the delivery (it is filtered out of the sensors).
             extra.append(parcel)
         return extra
 
@@ -682,7 +690,13 @@ class ShipmentCoordinator(DataUpdateCoordinator):
         def _norm(value):
             return "".join(ch for ch in str(value or "") if ch.isalnum()).upper()
 
-        tracked_elsewhere = set()
+        # Remembered for the whole session, also after the carrier drops a
+        # parcel: carriers report the pickup before Allegro does, and Allegro's
+        # stale copy must not pop back up as a new shipment in between
+        # (stirante 944bdc1 / #27).
+        tracked_elsewhere = self.hass.data.setdefault(DOMAIN, {}).setdefault(
+            "_carrier_tracking_numbers", set()
+        )
         for coordinator in self.hass.data.get(DOMAIN, {}).values():
             if not isinstance(coordinator, ShipmentCoordinator):
                 continue
