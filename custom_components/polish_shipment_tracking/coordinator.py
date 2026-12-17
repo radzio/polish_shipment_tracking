@@ -32,7 +32,7 @@ from .const import (
     CONF_UPS_LOCALE,
 )
 from .helpers import get_parcel_detail_id, get_parcel_id
-from .helpers import is_archived, is_delivered
+from .helpers import is_archived, is_delivered, reconcile_departed_parcels
 from .ignored import normalize_tracking_number
 from .api_inpost import InPostAuthError
 from .api_helpers import normalize_phone
@@ -89,6 +89,13 @@ class ShipmentCoordinator(DataUpdateCoordinator):
         self.entry = entry
         self.courier = entry.data[CONF_COURIER]
         self.known_parcels = set()
+        # Lifecycle events (stirante#13) for the sensor platform to fire, and
+        # how many consecutive polls each vanished parcel has been missing.
+        self.pending_lifecycle_events: list[tuple[str, dict]] = []
+        self._missing_parcel_counts: dict[str, int] = {}
+        # Parcel ids this poll's de-duplication hid because another account
+        # shows them: they leave without a "removed" event.
+        self._suppressed_ids: set[str] = set()
         self.add_entities_callback = None
         # Per-account session owned by this coordinator (DHL only). DHL auth is
         # cookie-based, so accounts must NOT share HA's global cookie jar or one
@@ -218,11 +225,17 @@ class ShipmentCoordinator(DataUpdateCoordinator):
     async def _async_update_data(self):
         """Fetch data from API."""
         try:
+            self._suppressed_ids = set()
             parcels = await self._fetch_parcels_with_retry()
             self._persist_inpost_auth_if_changed()
             self._reconcile_ignore_list(parcels)
-            filtered = self._filter_active_parcels(parcels)
-            return filtered
+            events, retained, missing_counts = reconcile_departed_parcels(
+                self.data, parcels, self.courier,
+                self._missing_parcel_counts, self._suppressed_ids,
+            )
+            self.pending_lifecycle_events = events
+            self._missing_parcel_counts = missing_counts
+            return self._filter_active_parcels(parcels) + retained
         except ConfigEntryAuthFailed:
             # Already classified as an auth failure (e.g. by the retry helper):
             # let it through so HA opens the reauth flow.
@@ -325,15 +338,16 @@ class ShipmentCoordinator(DataUpdateCoordinator):
                 recv = (p.get("receiver") or {}).get("phoneNumber") or {}
                 return str(recv.get("value")) in tracked_phones
 
-            kept = [
-                p
-                for p in parcels
-                if not (
+            kept = []
+            for p in parcels:
+                if (
                     isinstance(p, dict)
                     and p.get("ownershipStatus") == "FRIEND"
                     and _owner_tracked_here(p)
-                )
-            ]
+                ):
+                    self._suppress(p)
+                    continue
+                kept.append(p)
             listed = {p.get("shipmentNumber") for p in parcels if isinstance(p, dict)}
             return kept + await self._fetch_followed_inpost_parcels(listed)
             
@@ -375,24 +389,15 @@ class ShipmentCoordinator(DataUpdateCoordinator):
                 return []
 
             # /tracking also returns parcels the user has already collected and the
-            # app has archived. They carry no state/history, so skip them before the
-            # per-parcel detail fan-out instead of spending a request on each.
-            before = len(parcels)
-            parcels = [p for p in parcels if not is_archived(p, self.courier)]
-            if len(parcels) != before:
-                _LOGGER.debug(
-                    "Pocztex: skipped %d archived parcel(s) out of %d",
-                    before - len(parcels),
-                    before,
-                )
-            if not parcels:
-                return []
+            # app has archived. They carry no state/history: keep them in the
+            # list (the lifecycle check reports them as archived, and they are
+            # filtered out as finished) but spend no detail request on them.
 
             # Pocztex needs separate calls for details
             detail_tasks = []
             for parcel in parcels:
                 detail_id = None
-                if isinstance(parcel, dict):
+                if isinstance(parcel, dict) and not is_archived(parcel, self.courier):
                     detail_id = get_parcel_detail_id(parcel, self.courier)
                 if detail_id is None:
                     detail_tasks.append(asyncio.sleep(0, result=None))
@@ -660,7 +665,13 @@ class ShipmentCoordinator(DataUpdateCoordinator):
                     return True
             return False
 
-        return [p for p in parcels if not _owner_shows_it(p)]
+        kept = []
+        for parcel in parcels:
+            if _owner_shows_it(parcel):
+                self._suppress(parcel)
+                continue
+            kept.append(parcel)
+        return kept
 
     def _dedup_allegro_against_couriers(self, packages):
         """Hide Allegro packages already tracked under their real courier."""
@@ -692,6 +703,7 @@ class ShipmentCoordinator(DataUpdateCoordinator):
                     "Allegro: hiding package %s, already tracked by its real courier",
                     package.get("waybill"),
                 )
+                self._suppress(package)
                 continue
             kept.append(package)
         return kept
@@ -879,6 +891,12 @@ class ShipmentCoordinator(DataUpdateCoordinator):
 
         return None
 
+    def _suppress(self, parcel) -> None:
+        """Remember a parcel hidden because another account shows it."""
+        parcel_id = get_parcel_id(parcel, self.courier) if isinstance(parcel, dict) else None
+        if parcel_id is not None:
+            self._suppressed_ids.add(str(parcel_id))
+
     def _filter_active_parcels(self, parcels):
         """Keep only active parcels the user has not ignored."""
         if not isinstance(parcels, list):
@@ -948,6 +966,12 @@ class ShipmentCoordinator(DataUpdateCoordinator):
         if not replaced:
             current_data.append(parcel)
 
+        # A single-parcel refresh can reveal a terminal status too.
+        events, _, _ = reconcile_departed_parcels(
+            self.data, current_data, self.courier, self._missing_parcel_counts
+        )
+        self.pending_lifecycle_events = events
+        self._missing_parcel_counts.pop(str(tracking_number), None)
         self.async_set_updated_data(self._filter_active_parcels(current_data))
 
     async def _refresh_token(self):
