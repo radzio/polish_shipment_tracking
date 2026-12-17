@@ -106,6 +106,92 @@ class GlsParcelListTests(unittest.TestCase):
         )
 
 
+class _FakeResponse:
+    def __init__(self, status, text):
+        self.status = status
+        self._text = text
+
+    async def text(self):
+        return self._text
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+class _FakeSession:
+    def __init__(self, status=200, text="{}"):
+        self.status = status
+        self.text = text
+        self.calls = []
+
+    def request(self, method, url, headers=None, json=None):
+        self.calls.append((method, url, headers))
+        return _FakeResponse(self.status, self.text)
+
+
+def _ready_api(api_gls, session):
+    api = api_gls.GlsApi(session=session, session_id="session")
+    api._token = "token"
+    api._expires_at = 2**31
+    api._session_registered = "session"
+    return api
+
+
+# GLS's HAProxy rejects outdated app builds with this canned page (seen
+# 2026-12: ``myGLS/1.x`` -> 403, ``myGLS/2.x`` -> 200, same token).
+PROXY_BLOCK_PAGE = (
+    "<html><body><h1>403 Forbidden</h1>\n"
+    "Request forbidden by administrative rules.\n</body></html>\n"
+)
+
+
+def _load_looks_unauthorized():
+    tree = ast.parse((COMPONENT / "coordinator.py").read_text(encoding="utf-8"))
+    wanted = {"_UNAUTHORIZED_MARKERS", "_looks_unauthorized"}
+    body = [
+        node for node in tree.body
+        if (isinstance(node, ast.Assign) and any(getattr(t, "id", None) in wanted for t in node.targets))
+        or (isinstance(node, ast.FunctionDef) and node.name in wanted)
+    ]
+    namespace = {}
+    exec(compile(ast.Module(body=body, type_ignores=[]), "coordinator.py", "exec"), namespace)
+    return namespace["_looks_unauthorized"]
+
+
+class GlsClientVersionTests(unittest.TestCase):
+    def test_requests_advertise_a_supported_app_version(self):
+        api_gls = _load_api_gls()
+        session = _FakeSession()
+        asyncio.run(_ready_api(api_gls, session).get_parcels())
+
+        user_agent = session.calls[0][2]["User-Agent"]
+        self.assertTrue(user_agent.startswith("myGLS/"), user_agent)
+        major = int(user_agent.split("/", 1)[1].split(".", 1)[0])
+        self.assertGreaterEqual(major, 2, f"myGLS/1.x is blocked by GLS: {user_agent}")
+
+    def test_proxy_block_is_not_mistaken_for_an_expired_login(self):
+        api_gls = _load_api_gls()
+        api = _ready_api(api_gls, _FakeSession(status=403, text=PROXY_BLOCK_PAGE))
+
+        with self.assertRaises(Exception) as ctx:
+            asyncio.run(api.get_parcels())
+
+        self.assertIn("app version", str(ctx.exception))
+        self.assertFalse(_load_looks_unauthorized()(ctx.exception))
+
+    def test_a_real_403_still_looks_unauthorized(self):
+        api_gls = _load_api_gls()
+        api = _ready_api(api_gls, _FakeSession(status=403, text='{"error":"forbidden"}'))
+
+        with self.assertRaises(Exception) as ctx:
+            asyncio.run(api.get_parcels())
+
+        self.assertTrue(_load_looks_unauthorized()(ctx.exception))
+
+
 class TokenPersistenceTests(unittest.TestCase):
     def test_failed_fetch_saves_a_refreshed_token(self):
         update_data = _load_update_data()

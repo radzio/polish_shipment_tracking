@@ -4,6 +4,11 @@ Changes in this fork of [stirante/polish_shipment_tracking](https://github.com/s
 
 The same notes are published with each [GitHub release](https://github.com/radzio/polish_shipment_tracking/releases), which is where HACS reads them from.
 
+## 1.11.6 – 2026-12-17
+
+- **GLS parcels track again.** GLS started refusing requests from older versions of its mobile app, and the integration identified itself as one of them, so every GLS account stopped loading (and adding or re-authenticating a GLS account failed with *403 Forbidden*). The integration now identifies as the current myGLS app version, and GLS accounts load again. Your saved sign-in was never the problem, so there is no need to log in again after updating.
+- **No more misleading "sign in again" prompt when GLS blocks the app version.** That refusal used to be mistaken for an expired login, so Home Assistant asked you to re-enter a password that was actually fine. It is now reported as a temporary error that names the cause in the log, and no longer triggers re-authentication.
+
 ## 1.11.5 – 2026-12-09
 
 - **DHL: parcels ready to collect at a parcel shop no longer show as a problem.** A DHL parcel waiting for collection at a DHL POP point (Żabka etc.) uses an internal status code (`TT_OWL`) that was classified as an error, so Home Assistant showed it as *exception* instead of *waiting for pickup*. It is now mapped to *waiting for pickup*, matching what the DHL app shows ("Paczka czeka na odbiór").

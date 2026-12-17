@@ -33,6 +33,10 @@ class GlsApi:
     API_BASE = "https://mygls.gls-poland.com.pl/api/v1"
     TRACKING_SHIPMENT_URL = f"{API_BASE}/mygls-tracking/tracking/shipment"
     SESSION_URL = f"{API_BASE}/mygls-user/user/session"
+    # GLS's proxy gates on the app version in the User-Agent: since 2026-12
+    # ``myGLS/1.x`` gets a 403 "Request forbidden by administrative rules"
+    # while ``myGLS/2.x`` passes. Track the current Play Store release.
+    USER_AGENT = "myGLS/2.2.1 (Android 14; Home Assistant) Flutter"
 
     def __init__(self, session: aiohttp.ClientSession, session_id: str | None = None):
         self._session = session
@@ -174,7 +178,7 @@ class GlsApi:
             "Accept": "application/json",
             "Accept-Language": "pl",
             "Content-Type": "application/json",
-            "User-Agent": "myGLS/1.6.0-217 (Android 14; Home Assistant) Flutter",
+            "User-Agent": self.USER_AGENT,
             "Authorization": f"Bearer {self._token}",
             "SessionId": self._session_id,
             **self._signed_headers(method, url),
@@ -184,6 +188,14 @@ class GlsApi:
             async with self._session.request(method, url, headers=headers, json=json_data) as resp:
                 text = await resp.text()
                 body = _try_json(text)
+                if resp.status == 403 and "administrative rules" in text:
+                    # The proxy refused the client, not the login: worded
+                    # without "403"/"forbidden" so the coordinator does not
+                    # mistake it for an expired token and demand a re-login.
+                    raise Exception(
+                        "GLS rejected this client's app version "
+                        f"({self.USER_AGENT}); the integration needs an update"
+                    )
                 if resp.status >= 400:
                     raise Exception(f"GLS API Error: {resp.status} - {text}")
                 return body
