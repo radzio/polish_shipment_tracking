@@ -302,17 +302,16 @@ class ShipmentSensor(CoordinatorEntity[ShipmentCoordinator], SensorEntity):
         """Add DPD specific attributes.
 
         DPD business senders often leave ``sender.name`` empty and put the real
-        name in ``sender.company`` (mirrored in the top-level ``sender_company``),
-        so fall back through those.
+        name in ``sender.company`` (mirrored in the top-level ``sender_name`` /
+        ``sender_company``), so fall back through those.
         """
         sender = self.parcel_data.get("sender")
-        name = ""
-        if isinstance(sender, dict):
-            name = (sender.get("name") or "").strip() or (sender.get("company") or "").strip()
+        name = _dpd_sender_label(sender) if isinstance(sender, dict) else ""
         if not name:
-            name = (self.parcel_data.get("sender_name") or "").strip() or (
-                self.parcel_data.get("sender_company") or ""
-            ).strip()
+            name = _dpd_sender_label({
+                "name": self.parcel_data.get("sender_name"),
+                "company": self.parcel_data.get("sender_company"),
+            })
         if name:
             attrs["sender"] = name
 
@@ -510,6 +509,19 @@ class ShipmentSensor(CoordinatorEntity[ShipmentCoordinator], SensorEntity):
             # The async_update_parcels listener will handle removal.
             pass
 
+def _dpd_sender_label(sender: dict) -> str:
+    """Return the DPD sender as "Company (Name)", or whichever one is set.
+
+    Business senders fill in the company and often leave the name empty
+    (stirante#32).
+    """
+    name = (sender.get("name") or "").strip()
+    company = (sender.get("company") or "").strip()
+    if company and name and name.casefold() != company.casefold():
+        return f"{company} ({name})"
+    return company or name
+
+
 class ActiveShipmentsSensor(SensorEntity):
     """Sensor that counts active shipments across all accounts."""
 
@@ -524,6 +536,7 @@ class ActiveShipmentsSensor(SensorEntity):
         """Initialize the sensor."""
         self.hass = hass
         self._coordinators: dict[ShipmentCoordinator, Any] = {}
+        self._added = False
 
     def attach_coordinator(self, coordinator: ShipmentCoordinator) -> None:
         """Attach a coordinator to this sensor."""
@@ -531,6 +544,10 @@ class ActiveShipmentsSensor(SensorEntity):
             self._coordinators[coordinator] = coordinator.async_add_listener(
                 self.async_write_ha_state
             )
+            # Accounts set up after the sensor was added would otherwise only
+            # be counted after their next poll, up to 15 minutes later.
+            if self._added:
+                self.async_write_ha_state()
 
     def detach_coordinator(self, coordinator: ShipmentCoordinator) -> None:
         """Detach a coordinator from this sensor."""
@@ -558,6 +575,8 @@ class ActiveShipmentsSensor(SensorEntity):
 
     async def async_added_to_hass(self) -> None:
         """Refresh the attribute whenever the ignore list changes."""
+        await super().async_added_to_hass()
+        self._added = True
         ignored = self.hass.data.get(DOMAIN, {}).get(DATA_IGNORED)
         if ignored is not None:
             self.async_on_remove(ignored.async_add_listener(self.async_write_ha_state))

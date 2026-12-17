@@ -61,6 +61,7 @@
     },
     "error": {
       "auth_error": "Authentication failed. Please check your credentials.",
+      "pocztex_invalid_credentials": "Pocztex rejected the e-mail or password. Use the e-mail and password of the Pocztex mobile app account; an account from another Poczta Polska service may not work.",
       "invalid_code": "Invalid verification code.",
       "unknown": "Unexpected error occurred.",
       "inpost_no_code": "There is no sign-in code in the pasted text. After signing in, paste the whole address from the browser's address bar (…/callback?code=…).",

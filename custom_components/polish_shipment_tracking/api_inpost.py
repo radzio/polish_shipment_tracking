@@ -211,7 +211,41 @@ class InPostApi:
             )
 
     async def get_parcels(self):
-        return await self.request("GET", "v4/parcels/tracked")
+        """Return every tracked parcel, following the list's pages.
+
+        The list is paged: while ``more`` is true, ask again for the parcels
+        updated after ``updatedUntil`` (stirante#17). Later pages hold newer
+        copies, so the last copy of a shipment wins.
+        """
+        all_parcels = []
+        path = "v4/parcels/tracked"
+        for _ in range(20):
+            data = await self.request("GET", path)
+            if isinstance(data, list):
+                all_parcels.extend(data)
+                break
+            if not isinstance(data, dict):
+                break
+            batch = data.get("parcels")
+            if not isinstance(batch, list) or not batch:
+                break
+            all_parcels.extend(batch)
+            cursor = data.get("updatedUntil")
+            if not data.get("more") or not cursor:
+                break
+            path = f"v4/parcels/tracked?updatedAfter={urllib.parse.quote(str(cursor), safe=':')}"
+
+        index_by_id: dict[str, int] = {}
+        unique: list = []
+        for parcel in all_parcels:
+            number = parcel.get("shipmentNumber") if isinstance(parcel, dict) else None
+            if number and number in index_by_id:
+                unique[index_by_id[number]] = parcel
+                continue
+            if number:
+                index_by_id[number] = len(unique)
+            unique.append(parcel)
+        return unique
 
     async def get_parcel(self, shipment_number: str):
         encoded = urllib.parse.quote(str(shipment_number), safe="")

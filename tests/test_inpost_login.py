@@ -87,5 +87,47 @@ class InPostLoginTests(unittest.TestCase):
         self.assertIsNone(API.token_phone("not-a-jwt"))
 
 
+class InPostParcelListTests(unittest.TestCase):
+    """The tracked list is paged: ``more`` + ``updatedUntil`` (stirante#17)."""
+
+    def _api_with_pages(self, pages):
+        import asyncio
+
+        api = API.InPostApi.__new__(API.InPostApi)
+        calls = []
+
+        async def fake_request(method, path, *args, **kwargs):
+            calls.append(path)
+            return pages[len(calls) - 1]
+
+        api.request = fake_request
+        return api, calls, asyncio.run
+
+    def test_follows_pages_and_keeps_the_latest_copy(self):
+        api, calls, run = self._api_with_pages([
+            {"parcels": [{"shipmentNumber": "A"}, {"shipmentNumber": "B", "v": 1}],
+             "more": True, "updatedUntil": "2026-12-01T10:00:00.000Z"},
+            {"parcels": [{"shipmentNumber": "B", "v": 2}, {"shipmentNumber": "C"}],
+             "more": False, "updatedUntil": "2026-12-02T10:00:00.000Z"},
+        ])
+        parcels = run(api.get_parcels())
+
+        self.assertEqual([p["shipmentNumber"] for p in parcels], ["A", "B", "C"])
+        self.assertEqual(parcels[1]["v"], 2)
+        self.assertEqual(calls[0], "v4/parcels/tracked")
+        self.assertEqual(calls[1], "v4/parcels/tracked?updatedAfter=2026-12-01T10:00:00.000Z")
+
+    def test_single_page(self):
+        api, calls, run = self._api_with_pages([
+            {"parcels": [{"shipmentNumber": "A"}], "more": False, "updatedUntil": "x"},
+        ])
+        self.assertEqual(run(api.get_parcels()), [{"shipmentNumber": "A"}])
+        self.assertEqual(len(calls), 1)
+
+    def test_plain_list_response(self):
+        api, calls, run = self._api_with_pages([[{"shipmentNumber": "A"}]])
+        self.assertEqual(run(api.get_parcels()), [{"shipmentNumber": "A"}])
+
+
 if __name__ == "__main__":
     unittest.main()

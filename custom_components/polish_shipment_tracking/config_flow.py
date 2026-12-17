@@ -4,7 +4,7 @@ import uuid
 import json
 import logging
 from homeassistant import config_entries
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import async_create_clientsession, async_get_clientsession
 
 from .const import (
     DOMAIN,
@@ -34,6 +34,7 @@ _LOGGER = logging.getLogger(__name__)
 COURIERS = ["inpost", "dpd", "dhl", "pocztex", "gls", "allegro", "ups", "orlen"]
 
 class ShipmentTrackingConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+
     VERSION = 1
 
     def __init__(self):
@@ -46,6 +47,15 @@ class ShipmentTrackingConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self.temp_data = {}
         self.device_uid = uuid.uuid4().hex
         self.inpost_login = None
+
+    def _dhl_session(self) -> aiohttp.ClientSession:
+        """A cookieless session for one DHL login (stirante f15576a).
+
+        DhlApi carries its own cookies. HA's shared session has a cookie jar
+        that may hold another DHL account's access-token, which would then
+        log this account in as that one.
+        """
+        return async_create_clientsession(self.hass, cookie_jar=aiohttp.DummyCookieJar())
 
     async def async_step_user(self, user_input=None):
         errors = {}
@@ -94,7 +104,7 @@ class ShipmentTrackingConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
                 elif self.courier == "dhl":
                     from .api_dhl import DhlApi
-                    self.api_instance = DhlApi(session)
+                    self.api_instance = DhlApi(self._dhl_session())
                     await self.api_instance.generate_code(self.phone)
 
                 return await self.async_step_sms()
@@ -127,8 +137,8 @@ class ShipmentTrackingConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "reauth_wrong_account"
             else:
                 session = async_get_clientsession(self.hass)
+                from .api_pocztex import PocztexApi, PocztexAuthError
                 try:
-                    from .api_pocztex import PocztexApi
                     api = PocztexApi(session)
                     data = await api.login(email, password)
 
@@ -148,6 +158,9 @@ class ShipmentTrackingConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             **entry_tokens,
                         }
                     )
+                except PocztexAuthError as e:
+                    _LOGGER.warning("Pocztex rejected the login: %s", e)
+                    errors["base"] = "pocztex_invalid_credentials"
                 except Exception as e:
                     _LOGGER.exception("Pocztex login failed: %s", e)
                     errors["base"] = "auth_error"
@@ -380,7 +393,7 @@ class ShipmentTrackingConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 await self.api_instance.send_code(self.phone, self.device_uid)
             elif self.courier == "dhl":
                 from .api_dhl import DhlApi
-                self.api_instance = DhlApi(session)
+                self.api_instance = DhlApi(self._dhl_session())
                 await self.api_instance.generate_code(self.phone)
         except Exception as e:
             _LOGGER.exception("Reauth SMS send failed for %s: %s", self.courier, e)
@@ -508,8 +521,9 @@ class ShipmentTrackingConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     }
                 
                 elif self.courier == "dhl":
-                    from .api_dhl import DhlApi
-                    api = DhlApi(session)
+                    # The same DhlApi (and cookieless session) that sent the
+                    # code, so the login carries only this account's cookies.
+                    api = self.api_instance
                     data = await api.validate_code(self.phone, code, self.device_uid)
                     token = data.get("accessToken") or data.get("data", {}).get("accessToken")
                     
