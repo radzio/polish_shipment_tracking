@@ -6,12 +6,19 @@ import hashlib
 import hmac
 import asyncio
 import json
+import logging
 import secrets
 import time
 import uuid
 from urllib.parse import quote, urlencode, urljoin
 
 import aiohttp
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class GlsSessionLost(Exception):
+    """GLS no longer accepts the registered SessionId."""
 
 
 class GlsApi:
@@ -31,11 +38,14 @@ class GlsApi:
     API_KEY = "dev_mobile_E7TW5Kd04e1xUcGvLf3TFPN8csa15oMdXCMQGqqLKs="
     HMAC_SECRET = "Qhb7YyatnA60UoKGiTgdhn1fU0BvD"
     API_BASE = "https://mygls.gls-poland.com.pl/api/v1"
-    TRACKING_SHIPMENT_URL = f"{API_BASE}/mygls-tracking/tracking/shipment"
-    SESSION_URL = f"{API_BASE}/mygls-user/user/session"
-    # GLS's proxy gates on the app version in the User-Agent: since 2026-12
-    # ``myGLS/1.x`` gets a 403 "Request forbidden by administrative rules"
-    # while ``myGLS/2.x`` passes. Track the current Play Store release.
+    # GLS's endpoints for integrations like this one (stirante#34); the
+    # mygls-tracking and mygls-user ones are reserved for the mobile app.
+    TRACKING_SHIPMENT_URL = f"{API_BASE}/ha/tracking/shipment"
+    SESSION_URL = f"{API_BASE}/ha/user/session"
+    # The app endpoints gate on the app version in the User-Agent (since
+    # 2026-12 ``myGLS/1.x`` gets a 403 "Request forbidden by administrative
+    # rules"). The /ha/ endpoints accept any version today; a current one
+    # keeps working if the gate is extended to them.
     USER_AGENT = "myGLS/2.2.1 (Android 14; Home Assistant) Flutter"
 
     def __init__(self, session: aiohttp.ClientSession, session_id: str | None = None):
@@ -169,7 +179,20 @@ class GlsApi:
         json_data=None,
         ensure_session: bool = True,
     ):
-        """Perform a signed myGLS API request."""
+        """Perform a signed myGLS API request, with a new session if GLS dropped ours."""
+        session_id = self._session_id
+        try:
+            return await self._send(method, url, json_data, ensure_session)
+        except GlsSessionLost:
+            if not ensure_session:
+                raise
+            if self._session_id == session_id:
+                _LOGGER.info("GLS dropped session %s, registering a new one", session_id)
+                self._session_id = str(uuid.uuid4())
+                self._session_registered = None
+            return await self._send(method, url, json_data, ensure_session)
+
+    async def _send(self, method: str, url: str, json_data, ensure_session: bool):
         await self._refresh_if_needed()
         if ensure_session:
             await self.ensure_session()
@@ -188,6 +211,10 @@ class GlsApi:
             async with self._session.request(method, url, headers=headers, json=json_data) as resp:
                 text = await resp.text()
                 body = _try_json(text)
+                if resp.status == 500 and text.strip() == "404 page not found":
+                    # What GLS answers for a session it no longer knows (for
+                    # example after the app logged the account in again).
+                    raise GlsSessionLost(f"GLS API Error: {resp.status} - {text}")
                 if resp.status == 403 and "administrative rules" in text:
                     # The proxy refused the client, not the login: worded
                     # without "403"/"forbidden" so the coordinator does not
